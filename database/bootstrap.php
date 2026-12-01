@@ -1,6 +1,40 @@
 <?php
 declare(strict_types=1);
 
+function wayfareExecuteMigrationSql(PDO $connection, string $sql): void
+{
+    $sql = preg_replace('/^\s*--.*$/m', '', $sql) ?? $sql;
+    foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($sql)) ?: [] as $statement) {
+        $statement = trim($statement);
+        if ($statement === '' || preg_match('/^(CREATE\s+DATABASE|USE\s+)/i', $statement)) continue;
+
+        if (str_contains(strtoupper($statement), 'IF NOT EXISTS')
+            && preg_match('/^ALTER\s+TABLE\s+`?([A-Za-z0-9_]+)`?\s+(.+)$/is', $statement, $matches)) {
+            $table = $matches[1];
+            $clauses = preg_split('/,\s*(?=(?:ADD|MODIFY|CHANGE|DROP)\s)/i', $matches[2]) ?: [];
+            $pending = [];
+            foreach ($clauses as $clause) {
+                $clause = trim($clause);
+                if (preg_match('/^ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+`?([A-Za-z0-9_]+)`?/i', $clause, $column)) {
+                    $check = $connection->prepare('SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=:table_name AND column_name=:column_name LIMIT 1');
+                    $check->execute(['table_name' => $table, 'column_name' => $column[1]]);
+                    if ($check->fetchColumn()) continue;
+                    $clause = preg_replace('/\bIF\s+NOT\s+EXISTS\b/i', '', $clause, 1) ?? $clause;
+                } elseif (preg_match('/^ADD\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+`?([A-Za-z0-9_]+)`?/i', $clause, $index)) {
+                    $check = $connection->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=:table_name AND index_name=:index_name LIMIT 1');
+                    $check->execute(['table_name' => $table, 'index_name' => $index[1]]);
+                    if ($check->fetchColumn()) continue;
+                    $clause = preg_replace('/\bIF\s+NOT\s+EXISTS\b/i', '', $clause, 1) ?? $clause;
+                }
+                $pending[] = $clause;
+            }
+            if (!$pending) continue;
+            $statement = 'ALTER TABLE `' . $table . '` ' . implode(', ', $pending);
+        }
+        $connection->exec($statement);
+    }
+}
+
 function wayfareDatabase(): PDO
 {
     static $connection = null;
@@ -47,7 +81,7 @@ function wayfareDatabase(): PDO
         foreach ($statements as $statement) {
             $statement = trim($statement);
             if ($statement === '' || preg_match('/^(CREATE\s+DATABASE|USE\s+)/i', $statement)) continue;
-            $connection->exec($statement);
+            wayfareExecuteMigrationSql($connection, $statement);
         }
     }
 
@@ -62,7 +96,7 @@ function wayfareDatabase(): PDO
     if (!$rideRequestsReady) {
         $migration = file_get_contents(__DIR__ . '/ride_requests.sql');
         if ($migration === false) throw new RuntimeException('WayFare ride request migration could not be read.');
-        $connection->exec($migration);
+        wayfareExecuteMigrationSql($connection, $migration);
         $connection->exec("INSERT IGNORE INTO schema_migrations (version) VALUES ('2026-11-ride-requests-v1')");
     }
 
@@ -73,7 +107,7 @@ function wayfareDatabase(): PDO
         $trackingSql = file_get_contents(__DIR__ . '/ride_tracking.sql');
         if ($trackingSql === false) throw new RuntimeException('WayFare live tracking migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($trackingSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -84,7 +118,7 @@ function wayfareDatabase(): PDO
         $gpsTripsSql = file_get_contents(__DIR__ . '/passenger_gps_trips.sql');
         if ($gpsTripsSql === false) throw new RuntimeException('WayFare passenger GPS trip migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($gpsTripsSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -95,7 +129,7 @@ function wayfareDatabase(): PDO
         $directionsSql = file_get_contents(__DIR__ . '/passenger_trip_directions.sql');
         if ($directionsSql === false) throw new RuntimeException('WayFare trip directions migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($directionsSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
         $mark = $connection->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (:version)');
         $mark->execute(['version' => $directionsVersion]);
@@ -108,7 +142,7 @@ function wayfareDatabase(): PDO
         $cashConfirmationSql = file_get_contents(__DIR__ . '/ride_cash_confirmation.sql');
         if ($cashConfirmationSql === false) throw new RuntimeException('WayFare cash confirmation migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($cashConfirmationSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -119,7 +153,7 @@ function wayfareDatabase(): PDO
         $fareBookingLinkSql = file_get_contents(__DIR__ . '/fare_log_booking_link.sql');
         if ($fareBookingLinkSql === false) throw new RuntimeException('WayFare fare-log booking migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($fareBookingLinkSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -130,7 +164,7 @@ function wayfareDatabase(): PDO
         $sharedRideSql = file_get_contents(__DIR__ . '/shared_ride_boarding.sql');
         if ($sharedRideSql === false) throw new RuntimeException('WayFare shared-ride boarding migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($sharedRideSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -146,7 +180,7 @@ function wayfareDatabase(): PDO
         $sharedRideBodySql = file_get_contents(__DIR__ . '/shared_ride_body_field.sql');
         if ($sharedRideBodySql === false) throw new RuntimeException('WayFare shared-ride body-number migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($sharedRideBodySql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -157,7 +191,7 @@ function wayfareDatabase(): PDO
         $distancePrecisionSql = file_get_contents(__DIR__ . '/shared_ride_distance_precision.sql');
         if ($distancePrecisionSql === false) throw new RuntimeException('WayFare trip-distance precision migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($distancePrecisionSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -168,7 +202,7 @@ function wayfareDatabase(): PDO
         $oneTapSql = file_get_contents(__DIR__ . '/one_tap_trip_history.sql');
         if ($oneTapSql === false) throw new RuntimeException('WayFare one-tap trip migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($oneTapSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -179,7 +213,7 @@ function wayfareDatabase(): PDO
         $activeStatusSql = file_get_contents(__DIR__ . '/active_trip_status.sql');
         if ($activeStatusSql === false) throw new RuntimeException('WayFare active-trip status migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($activeStatusSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
 
@@ -193,7 +227,7 @@ function wayfareDatabase(): PDO
         if ($check->fetchColumn()) continue;
         $migration = file_get_contents($migrationFile);
         if ($migration === false) throw new RuntimeException('WayFare Panabo master-data migration could not be read.');
-        $connection->exec($migration);
+        wayfareExecuteMigrationSql($connection, $migration);
         $mark = $connection->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (:version)');
         $mark->execute(['version' => $version]);
     }
@@ -205,7 +239,7 @@ function wayfareDatabase(): PDO
         $locationsSql = file_get_contents(__DIR__ . '/panabo_locations.sql');
         if ($locationsSql === false) throw new RuntimeException('WayFare Panabo locations seed could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($locationsSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
         $mark = $connection->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (:version)');
         $mark->execute(['version' => $locationsVersion]);
@@ -217,7 +251,7 @@ function wayfareDatabase(): PDO
     if (!$nartatezCheck->fetchColumn()) {
         $nartatezSql = file_get_contents(__DIR__ . '/panabo_nartatez_location.sql');
         if ($nartatezSql === false) throw new RuntimeException('Nartatez Village location seed could not be read.');
-        $connection->exec($nartatezSql);
+        wayfareExecuteMigrationSql($connection, $nartatezSql);
         $mark = $connection->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (:version)');
         $mark->execute(['version' => $nartatezVersion]);
     }
@@ -229,7 +263,17 @@ function wayfareDatabase(): PDO
         $tripLabelsSql = file_get_contents(__DIR__ . '/panabo_location_trip_labels.sql');
         if ($tripLabelsSql === false) throw new RuntimeException('WayFare trip-location migration could not be read.');
         foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($tripLabelsSql)) ?: [] as $statement) {
-            if (trim($statement) !== '') $connection->exec(trim($statement));
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
+        }
+    }
+    $trackVersion = '2026-12-ride-track-points-v1';
+    $trackCheck = $connection->prepare('SELECT 1 FROM schema_migrations WHERE version=:version');
+    $trackCheck->execute(['version' => $trackVersion]);
+    if (!$trackCheck->fetchColumn()) {
+        $trackSql = file_get_contents(__DIR__ . '/ride_track_points.sql');
+        if ($trackSql === false) throw new RuntimeException('WayFare trip trail migration could not be read.');
+        foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($trackSql)) ?: [] as $statement) {
+            if (trim($statement) !== '') wayfareExecuteMigrationSql($connection, trim($statement));
         }
     }
     return $connection;

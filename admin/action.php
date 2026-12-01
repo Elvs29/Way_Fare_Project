@@ -33,6 +33,10 @@ try {
             $controller->setDriverVerification((int) ($_POST['user_id'] ?? 0), (string) ($_POST['verification_status'] ?? ''));
             $_SESSION['flash_success'] = 'Driver verification status updated.';
             break;
+        case 'add_location_reference':
+            $controller->addLocationReference($_POST);
+            $_SESSION['flash_success'] = 'Panabo location reference added.';
+            break;
         case 'create_account':
             $controller->createAccount($_POST);
             $_SESSION['flash_success'] = 'Passenger or driver account created.';
@@ -47,7 +51,7 @@ try {
 } catch (PDOException $exception) {
     error_log('WayFare admin database action failed: ' . $exception->getMessage());
     $_SESSION['flash_error'] = $exception->getCode() === '23000'
-        ? 'That email, mobile, route code, or driver identifier is already in use.'
+        ? 'That email, mobile, route code, driver identifier, or location reference is already in use.'
         : 'The requested change could not be saved.';
 } catch (Throwable $exception) {
     $_SESSION['flash_error'] = $exception->getMessage();
@@ -57,6 +61,7 @@ $returnPage = match ($action) {
     'toggle_route_status', 'save_route', 'delete_route' => 'routes.php',
     'toggle_user', 'create_account', 'update_account' => 'accounts.php',
     'verify_driver' => 'driver_approval.php',
+    'add_location_reference' => 'barangays.php',
     default => 'dashboard.php',
 };
 header('Location: ' . $returnPage);

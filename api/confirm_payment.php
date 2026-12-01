@@ -34,8 +34,8 @@ try {
     if (!$update->rowCount()) throw new DomainException('The cash confirmation was already recorded.');
 
     $routeName = $trip['route_name'] ?: 'GPS trip';
-    $originName = $trip['origin_name'] ?: ($trip['start_location_label'] ?: 'Panabo pickup');
-    $destinationName = $trip['destination_name'] ?: ($trip['end_location_label'] ?: 'Passenger stop');
+    $originName = $trip['origin_name'] ?: ($trip['start_location_label'] ?: 'Pickup location unavailable');
+    $destinationName = $trip['destination_name'] ?: ($trip['end_location_label'] ?: 'Drop-off location unavailable');
     $log = $db->prepare("INSERT INTO fare_logs
         (user_id,user_role,ride_request_id,body_number,fare_type,route_id,origin_point_id,destination_point_id,passenger_type,distance_km,base_fare_applied,succeeding_amount,discount_rate_applied,fare_amount,fare_matrix_id,trip_label,trip_origin,trip_destination)
         VALUES (:user_id,:role,:ride_request_id,:body_number,:fare_type,:route_id,:origin_id,:destination_id,:passenger_type,:distance,:base,:succeeding,:discount,:fare,:matrix,:label,:origin_name,:destination_name)");

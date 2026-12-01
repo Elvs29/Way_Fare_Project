@@ -57,6 +57,8 @@
         idBadge.querySelector('strong').textContent = `Body #${driver.body_number || '-'} - Panabo City`;
         idBadge.querySelector('small').textContent = `${result.verification_status === 'verified' ? 'MTOP verified' : 'Verification pending'} - MTOP ${driver.mtop_number || '-'} - ${driver.toda_affiliation || 'TODA'}`;
       }
+      const bodyNumber = document.querySelector('.driver-body-top strong');
+      if (bodyNumber) bodyNumber.textContent = `#${driver.body_number || '-'}`;
       if (result.profile_photo) {
         const imageUrl = `${result.profile_photo}?v=${Date.now()}`;
         photoPreview.innerHTML = `<img src="${escape(imageUrl)}" alt="Current profile photo">`;

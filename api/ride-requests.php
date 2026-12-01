@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $availableDrivers = [];
     $period = (string) ($_GET['period'] ?? 'all');
     if (!in_array($period, ['day', 'week', 'month', 'all'], true)) $period = 'all';
-    $historySql = "SELECT created_at,distance_km,fare_type,fare_amount,body_number,trip_origin,trip_destination FROM fare_logs WHERE user_id=:id AND user_role=:role AND ride_request_id IS NOT NULL";
+    $historySql = "SELECT ride_request_id,created_at,distance_km,fare_type,fare_amount,body_number,trip_origin,trip_destination FROM fare_logs WHERE user_id=:id AND user_role=:role AND ride_request_id IS NOT NULL";
     $historyParams = ['id' => $user['id'], 'role' => $user['role']];
     if ($period !== 'all') {
         [$historyFrom, $historyUntil] = FareCalculator::periodBounds($period);

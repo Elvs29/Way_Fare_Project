@@ -55,7 +55,7 @@ final class PassengerController
             $activeTrip['total_km'] = (float) $activeTrip['total_km'];
             $activeTrip['total_fare'] = (float) $activeTrip['total_fare'];
         }
-        $historyRowsSql = "SELECT created_at,distance_km,fare_type,fare_amount,body_number,trip_origin,trip_destination FROM fare_logs WHERE user_id=:user_id AND user_role='passenger' AND ride_request_id IS NOT NULL";
+        $historyRowsSql = "SELECT ride_request_id,created_at,distance_km,fare_type,fare_amount,body_number,trip_origin,trip_destination FROM fare_logs WHERE user_id=:user_id AND user_role='passenger' AND ride_request_id IS NOT NULL";
         $historyRowsParams = ['user_id' => $userId];
         if ($period !== 'all') {
             [$historyFrom, $historyUntil] = FareCalculator::periodBounds($period === 'month' ? 'month' : ($period === 'week' ? 'week' : 'day'));

@@ -103,10 +103,11 @@
 
   function initDriverMap() {
     if (passenger || !document.querySelector('#driver-live-map') || !window.L) return;
-    driverMap = window.L.map('driver-live-map', { scrollWheelZoom: false, zoomControl: false }).setView([7.3081, 125.6842], 14);
+    driverMap = window.L.map('driver-live-map', { scrollWheelZoom: true, zoomControl: true }).setView([7.3081, 125.6842], 14);
     driverMap.setMaxBounds([[7.15, 125.50], [7.45, 125.85]]);
     driverMap.setMinZoom(11);
     window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(driverMap);
+    window.L.control.scale({ imperial: false }).addTo(driverMap);
     window.setTimeout(() => driverMap?.invalidateSize(), 150);
   }
 
@@ -407,7 +408,7 @@
     const row = document.createElement('tr');
     const created = new Date(record.created_at.replace(' ', 'T'));
     const when = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(created);
-    row.innerHTML = `<td>${escapeHtml(when)}</td><td>${escapeHtml(record.route_name)}</td><td>${escapeHtml(record.origin_name)} \u2192 ${escapeHtml(record.destination_name)}</td><td>${Number(record.distance_km).toFixed(2)} km</td><td class="fare-cell">${money(record.fare_amount)}</td>`;
+    row.innerHTML = `<td>${escapeHtml(when)}</td><td>${escapeHtml(record.body_number || '-')}</td><td>${record.fare_type === 'regular' ? 'Regular' : '20% Discount'}</td><td>${escapeHtml(record.origin_name)} \u2192 ${escapeHtml(record.destination_name)}</td><td>${Number(record.distance_km).toFixed(2)} km</td><td class="fare-cell">${money(record.fare_amount)}</td><td>${Number.isSafeInteger(Number(record.id)) && Number(record.id) > 0 ? `<button type="button" class="trail-view-button" data-trip-trail="${Number(record.id)}">View trail</button>` : '—'}</td>`;
     const empty = tbody.querySelector('.empty-row');
     if (empty) tbody.replaceChildren(row); else tbody.prepend(row);
   }
@@ -417,7 +418,7 @@
     if (!tbody) return;
     const row = document.createElement('tr');
     const created = new Date(record.created_at.replace(' ', 'T'));
-    row.innerHTML = `<td>${escapeHtml(new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(created))}</td><td>${escapeHtml(record.route_name)}</td><td>${escapeHtml(record.origin_name)} \u2192 ${escapeHtml(record.destination_name)}</td><td>${Number(record.distance_km).toFixed(2)} km</td><td>${escapeHtml(record.passenger_type)}</td><td class="fare-cell">${money(record.fare_amount)}</td>`;
+    row.innerHTML = `<td>${escapeHtml(new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(created))}</td><td>${escapeHtml(record.route_name)}</td><td>${escapeHtml(record.origin_name)} \u2192 ${escapeHtml(record.destination_name)}</td><td>${Number(record.distance_km).toFixed(2)} km</td><td>${escapeHtml(record.passenger_type)}</td><td class="fare-cell">${money(record.fare_amount)}</td><td>${Number.isSafeInteger(Number(record.id)) && Number(record.id) > 0 ? `<button type="button" class="trail-view-button" data-trip-trail="${Number(record.id)}">View trail</button>` : '—'}</td>`;
     const empty = tbody.querySelector('.empty-row');
     if (empty) tbody.replaceChildren(row); else tbody.prepend(row);
     const total = document.querySelector('.trip-log-total strong');
@@ -500,7 +501,7 @@
     const newlyCompleted = requests.find((request) => request.status === 'completed' && !completedRideIds.has(String(request.id)));
     if (newlyCompleted) {
       completedRideIds.add(String(newlyCompleted.id));
-      appendPassengerRecord({ created_at: newlyCompleted.payment_confirmed_at || newlyCompleted.ended_at || newlyCompleted.created_at, route_name: newlyCompleted.route_name, origin_name: newlyCompleted.origin_name, destination_name: newlyCompleted.destination_name, distance_km: newlyCompleted.total_km || newlyCompleted.distance_km, fare_amount: newlyCompleted.total_fare || newlyCompleted.fare_amount });
+      appendPassengerRecord({ id: newlyCompleted.id, created_at: newlyCompleted.payment_confirmed_at || newlyCompleted.ended_at || newlyCompleted.created_at, body_number: newlyCompleted.trip_body_number || newlyCompleted.body_number, fare_type: newlyCompleted.fare_type, origin_name: newlyCompleted.origin_name, destination_name: newlyCompleted.destination_name, distance_km: newlyCompleted.total_km || newlyCompleted.distance_km, fare_amount: newlyCompleted.total_fare || newlyCompleted.fare_amount });
       toast('Trip completed and added to your fare history.');
       const waitingTitle = document.querySelector('#trip-summary-heading');
       if (waitingTitle && Number(window.WayFareTrip?.awaitingPaymentId) === Number(newlyCompleted.id)) {
@@ -545,7 +546,7 @@
     const newlyCompleted = mine.find((request) => request.status === 'completed' && !completedDriverRideIds.has(String(request.id)));
     if (newlyCompleted) {
       completedDriverRideIds.add(String(newlyCompleted.id));
-      appendDriverRecord({ created_at: newlyCompleted.payment_confirmed_at || newlyCompleted.ended_at || newlyCompleted.created_at, route_name: newlyCompleted.route_name, origin_name: newlyCompleted.origin_name, destination_name: newlyCompleted.destination_name, distance_km: newlyCompleted.total_km || newlyCompleted.distance_km, passenger_type: newlyCompleted.passenger_type, fare_amount: newlyCompleted.total_fare || newlyCompleted.fare_amount });
+      appendDriverRecord({ id: newlyCompleted.id, created_at: newlyCompleted.payment_confirmed_at || newlyCompleted.ended_at || newlyCompleted.created_at, route_name: newlyCompleted.route_name, origin_name: newlyCompleted.origin_name, destination_name: newlyCompleted.destination_name, distance_km: newlyCompleted.total_km || newlyCompleted.distance_km, passenger_type: newlyCompleted.passenger_type, fare_amount: newlyCompleted.total_fare || newlyCompleted.fare_amount });
       toast('Trip completed and added to your daily earnings log.');
     }
     const openCards = available.map((request) => `<article class="ride-request-item"><div class="ride-request-main"><div><strong>${escapeHtml(request.origin_name)} &rarr; ${escapeHtml(request.destination_name)}</strong><span>${escapeHtml(request.route_name)} - ${formatWhen(request.created_at)}</span></div><span class="ride-status status-pending">New request</span></div><div class="ride-request-meta"><span>${escapeHtml(request.passenger_name)} - ${escapeHtml(request.barangay || 'Panabo City')} - ${Number(request.distance_km).toFixed(2)} km</span><strong>${money(request.fare_amount)}</strong></div><div class="ride-request-actions"><button class="primary-button ride-action" data-ride-action="accept" data-request-id="${Number(request.id)}">Accept ride</button><button class="text-button text-danger ride-action" data-ride-action="decline" data-request-id="${Number(request.id)}">Decline</button></div></article>`).join('');

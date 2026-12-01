@@ -33,6 +33,7 @@ try {
         wayfareJsonError(403, 'Only your own active paired trip can be stopped.');
     }
     $distance = (float) ($booking['total_km'] ?? 0);
+    $lastSegment = null;
     // Include the passenger's latest coordinate directly in the end request. This
     // captures the final segment even when the last background sync is still pending.
     if ($actor['role'] === 'passenger' && $finalLatitude !== false && $finalLongitude !== false
@@ -59,10 +60,9 @@ try {
     $storedLat = $booking['current_lat'] ?? $booking['start_lat'] ?? null;
     $storedLng = $booking['current_lng'] ?? $booking['start_lng'] ?? null;
     $hasStoredLocation = $storedLat !== null && $storedLng !== null;
-    $endLocation = ($hasFinalLocation || $hasStoredLocation)
-        ? wayfareNearestPanaboLocation($db, $hasFinalLocation ? (float) $finalLatitude : (float) $storedLat, $hasFinalLocation ? (float) $finalLongitude : (float) $storedLng)
-        : null;
-    $endLabel = $endLocation['label'] ?? 'Destination unavailable - GPS location not recorded';
+    $endLabel = ($hasFinalLocation || $hasStoredLocation)
+        ? wayfarePanaboTripLabel($db, $hasFinalLocation ? (float) $finalLatitude : (float) $storedLat, $hasFinalLocation ? (float) $finalLongitude : (float) $storedLng)
+        : 'Drop-off location unavailable - GPS not recorded';
     $distance = round(max(0.01, $distance), 4);
     $matrix = FareCalculator::activeMatrix($db);
     if ($matrix) {
@@ -92,6 +92,18 @@ try {
     if (!$update->rowCount()) {
         $db->rollBack();
         wayfareJsonError(409, 'This trip has already been stopped. Refresh its status.');
+    }
+    if ($actor['role'] === 'passenger' && $hasFinalLocation && ($lastSegment === null || $lastSegment <= 1)) {
+        $lastPointQuery = $db->prepare('SELECT segment_number,latitude,longitude FROM ride_track_points WHERE ride_request_id=:ride_id ORDER BY id DESC LIMIT 1');
+        $lastPointQuery->execute(['ride_id' => $rideId]);
+        $lastPoint = $lastPointQuery->fetch();
+        $differentPoint = !$lastPoint || abs((float) $lastPoint['latitude'] - (float) $finalLatitude) > 0.0000001
+            || abs((float) $lastPoint['longitude'] - (float) $finalLongitude) > 0.0000001;
+        if ($differentPoint && (!$lastPoint || $lastSegment === null || $lastSegment >= 0.003)) {
+            $trackEnd = $db->prepare('INSERT INTO ride_track_points (ride_request_id,segment_number,latitude,longitude) VALUES (:ride_id,:segment_number,:latitude,:longitude)');
+            $trackEnd->execute(['ride_id' => $rideId, 'segment_number' => $lastPoint ? (int) $lastPoint['segment_number'] : 0,
+                'latitude' => $finalLatitude, 'longitude' => $finalLongitude]);
+        }
     }
     $remainingTrips = $db->prepare("SELECT 1 FROM ride_requests WHERE driver_id=:driver_id AND status IN ('in_progress','in_transit') LIMIT 1");
     $remainingTrips->execute(['driver_id' => $booking['driver_id']]);

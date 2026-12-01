@@ -14,8 +14,8 @@ final class DriverController
         $profileQuery->execute(['user_id' => $userId]);
         $profile = $profileQuery->fetch() ?: null;
         $period = in_array($period, ['day', 'week', 'all'], true) ? $period : 'day';
-        $logsSql = "SELECT fl.id,fl.created_at,fl.distance_km,fl.passenger_type,fl.fare_amount,COALESCE(fl.trip_label,r.route_name,'Fare trip') AS route_name,COALESCE(fl.trip_origin,op.point_name,'GPS start') AS origin_name,COALESCE(fl.trip_destination,dp.point_name,'GPS stop') AS destination_name
-            FROM fare_logs fl LEFT JOIN routes r ON r.id=fl.route_id
+        $logsSql = "SELECT fl.id,fl.ride_request_id,fl.created_at,fl.distance_km,fl.passenger_type,fl.fare_amount,COALESCE(fl.trip_label,r.route_name,'Fare trip') AS route_name,COALESCE(NULLIF(rb.start_location_label,''),NULLIF(fl.trip_origin,''),op.point_name,'Pickup location unavailable') AS origin_name,COALESCE(NULLIF(rb.end_location_label,''),NULLIF(fl.trip_destination,''),dp.point_name,'Drop-off location unavailable') AS destination_name
+            FROM fare_logs fl LEFT JOIN ride_requests rb ON rb.id=fl.ride_request_id LEFT JOIN routes r ON r.id=fl.route_id
             LEFT JOIN route_passing_points op ON op.id=fl.origin_point_id
             LEFT JOIN route_passing_points dp ON dp.id=fl.destination_point_id
             WHERE fl.user_id=:user_id AND fl.user_role='driver' AND fl.ride_request_id IS NOT NULL";

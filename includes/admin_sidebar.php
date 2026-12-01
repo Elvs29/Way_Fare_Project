@@ -2,7 +2,6 @@
 if (!defined('WAYFARE_ADMIN_LAYOUT')) { http_response_code(404); exit; }
 $adminNavigation = [
   'overview'=>['Overview','overview.php','O'],
-  'ride_requests'=>['Ride requests','ride_requests.php','B'],
   'fare_matrix'=>['Fare matrix','fare_matrix.php','F'],
   'barangays'=>['Barangays','barangays.php','40'],
   'accounts'=>['Accounts','accounts.php','A'],

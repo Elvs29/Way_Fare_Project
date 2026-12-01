@@ -42,3 +42,13 @@ function wayfareNearestPanaboLocation(PDO $db, float $latitude, float $longitude
     $nearest['label'] = implode(', ', $labelParts);
     return $nearest;
 }
+
+function wayfarePanaboTripLabel(PDO $db, float $latitude, float $longitude): string
+{
+    $nearest = wayfareNearestPanaboLocation($db, $latitude, $longitude);
+    if ($nearest && $nearest['distance_m'] <= 300) {
+        return 'Near ' . $nearest['label'];
+    }
+
+    return sprintf('GPS %.5f, %.5f', $latitude, $longitude);
+}

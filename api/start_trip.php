@@ -83,8 +83,9 @@ try {
          start_location_label,current_lat,current_lng,location_updated_at,total_km,total_fare)
         VALUES (:passenger_id,:driver_id,:body_number,NULL,NULL,NULL,:passenger_type,:fare_type,0,:base,:succeeding,:discount,
          :fare,:matrix,'in_transit',NOW(),:start_lat,:start_lng,:start_label,:current_lat,:current_lng,NOW(),0,:total_fare)");
-    $startLocation = $hasStartLocation ? wayfareNearestPanaboLocation($db, (float) $latitude, (float) $longitude) : null;
-    $startLabel = $startLocation['label'] ?? 'Panabo City pickup - awaiting GPS fix';
+    $startLabel = $hasStartLocation
+        ? wayfarePanaboTripLabel($db, (float) $latitude, (float) $longitude)
+        : 'Pickup location unavailable - awaiting GPS fix';
     $insert->execute([
         'passenger_id' => $passenger['id'], 'driver_id' => $driver['driver_id'], 'body_number' => $driver['body_number'],
         'passenger_type' => $passengerType, 'fare_type' => $fareType, 'base' => $initialQuote['base_fare'],
@@ -94,6 +95,10 @@ try {
         'total_fare' => $initialFare,
     ]);
     $rideId = (int) $db->lastInsertId();
+    if ($hasStartLocation) {
+        $trackStart = $db->prepare('INSERT INTO ride_track_points (ride_request_id,segment_number,latitude,longitude) VALUES (:ride_id,0,:latitude,:longitude)');
+        $trackStart->execute(['ride_id' => $rideId, 'latitude' => $latitude, 'longitude' => $longitude]);
+    }
     $reference = 'TRP-' . date('Ymd') . '-' . str_pad((string) $rideId, 6, '0', STR_PAD_LEFT);
     $setReference = $db->prepare('UPDATE ride_requests SET trip_reference=:reference WHERE id=:id AND passenger_id=:passenger_id');
     $setReference->execute(['reference' => $reference, 'id' => $rideId, 'passenger_id' => $passenger['id']]);

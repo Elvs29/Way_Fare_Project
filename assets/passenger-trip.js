@@ -12,6 +12,8 @@
     map = L.map(node, { scrollWheelZoom: true }).setView(center, 14);
     map.setMaxBounds(bounds); map.setMinZoom(11);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    map.zoomControl.setPosition('topright');
+    L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
   }
   const status = document.querySelector('#trip-map-status');
   const securityNotice = document.querySelector('#gps-security-notice');
@@ -30,8 +32,8 @@
     return 6371 * 2 * Math.atan2(Math.sqrt(v), Math.sqrt(1 - v));
   };
   const valid = ([lat, lng]) => lat >= bounds[0][0] && lat <= bounds[1][0] && lng >= bounds[0][1] && lng <= bounds[1][1];
-  let marker = null, driverMarker = null, driverExpiryTimer = null, locateMarker = null, locateAccuracyCircle = null, liveAccuracyCircle = null, trace = map ? L.polyline([], { color: '#467235', weight: 5, opacity: .9, lineCap: 'round' }).addTo(map) : null;
-  let points = [], km = 0, watchId = null, elapsedId = null, syncQueue = Promise.resolve(), pendingSync = null, syncTimer = null, syncInFlight = false, lastSyncAt = 0;
+  let marker = null, startMarker = null, driverMarker = null, driverExpiryTimer = null, locateMarker = null, locateAccuracyCircle = null, liveAccuracyCircle = null, trace = map ? L.polyline([], { color: '#ed683c', weight: 6, opacity: .96, lineCap: 'round', lineJoin: 'round' }).addTo(map) : null;
+  let points = [], trailSegments = [], km = 0, watchId = null, elapsedId = null, syncQueue = Promise.resolve(), pendingSync = null, syncTimer = null, syncInFlight = false, lastSyncAt = 0;
   let startedAt = null, activeId = null, pendingId = null, saving = false, stopping = false, lastPosition = null, lastAcceptedAt = 0, lastAcceptedAccuracy = 0, displayedPoint = null, displayedAt = 0, needsFreshGpsBaseline = false, locationLookup = 0, lastLabelLookupAt = 0, lastLabelLookupPoint = null;
   const elapsed = document.querySelector('#trip-elapsed'), distance = document.querySelector('#trip-distance'), fare = document.querySelector('#trip-live-fare');
   const initial = window.WayFareData?.initialPassengerRequests || [];
@@ -78,6 +80,14 @@
       return response.ok && result.success ? result.location : null;
     } catch (_) { return null; }
   }
+  map?.on('click', async (event) => {
+    const point = [event.latlng.lat, event.latlng.lng];
+    const place = await nearestPlaceLabel(point);
+    const label = place?.label
+      ? `Near ${escapeHtml(cleanPlaceLabel(place.label))} · approximately ${Number(place.distance_m || 0)} m from the reference`
+      : `GPS ${point[0].toFixed(5)}, ${point[1].toFixed(5)}`;
+    L.popup().setLatLng(point).setContent(`<strong>Map location</strong><br>${label}`).openOn(map);
+  });
   function showGpsMessage(message, error = false) {
     if (status) status.textContent = message;
     if (securityNotice && error) securityNotice.textContent = message;
@@ -120,7 +130,7 @@
       const response = await fetch(config.syncUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': config.csrf }, body: JSON.stringify({ ride_request_id: item.rideId, latitude: item.point[0], longitude: item.point[1], rebase_location: item.rebase }) });
       const result = await response.json();
       if (!response.ok || !(result.success || result.ok)) throw new Error(result.message || 'Location update paused.');
-      if (activeId === item.rideId && !stopping) { km = Number(result.total_km); updateTelemetry(); }
+      if (activeId === item.rideId && !stopping) { km = Math.max(km, Number(result.total_km)); updateTelemetry(); }
     }).finally(() => {
       syncInFlight = false;
       if (pendingSync && activeId === pendingSync.rideId && !stopping && syncTimer === null) {
@@ -166,6 +176,25 @@
     const radius = accuracy;
     if (!liveAccuracyCircle) liveAccuracyCircle = L.circle(point, { radius, color: '#467235', weight: 1, opacity: .35, fillColor: '#467235', fillOpacity: .06, interactive: false }).addTo(map);
     else liveAccuracyCircle.setLatLng(point).setRadius(radius);
+  }
+  function trailKey(rideId) { return `wayfare-trip-trail-${rideId}`; }
+  function saveTrail() {
+    if (!activeId) return;
+    try { sessionStorage.setItem(trailKey(activeId), JSON.stringify(trailSegments)); } catch (_) { /* Continue without reload persistence when storage is unavailable. */ }
+  }
+  function restoreTrail(rideId) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(trailKey(rideId)) || '[]');
+      if (Array.isArray(saved) && saved.length <= 100 && saved.every(segment => Array.isArray(segment) && segment.length <= 3000 && segment.every(valid))) return saved;
+    } catch (_) { /* A damaged or unavailable cache must not interrupt tracking. */ }
+    return [];
+  }
+  function recordTrailPoint(point, newSegment = false) {
+    if (newSegment || !trailSegments.length) trailSegments.push([point]);
+    else trailSegments.at(-1).push(point);
+    trace?.setLatLngs(trailSegments);
+    if (map && !startMarker) startMarker = L.circleMarker(trailSegments[0][0], { radius: 6, color: '#fff', weight: 2, fillColor: '#ed683c', fillOpacity: 1 }).bindTooltip('Trip start').addTo(map);
+    saveTrail();
   }
   function showObservedPosition(point, accuracy, observedAt = Date.now()) {
     if (!map) return;
@@ -214,11 +243,11 @@
     const previous = points.at(-1);
     if (!previous) {
       points.push(point);
-      trace?.setLatLngs([point]);
+      recordTrailPoint(point, true);
     } else {
       const segment = haversine(previous, point); if (segment < .003) return;
       points.push(point); km += segment;
-      trace?.addLatLng(point);
+      recordTrailPoint(point);
     }
     lastPosition = point; lastAcceptedAt = acceptedAt || Date.now(); updateTelemetry(); resolveLocalLabel(point);
     status.textContent = 'Your live trip location is being recorded.';
@@ -247,7 +276,7 @@
         if (needsFreshGpsBaseline) {
           needsFreshGpsBaseline = false;
           points = [point]; lastPosition = point; lastAcceptedAt = observedAt; lastAcceptedAccuracy = accuracy;
-          trace?.setLatLngs([point]);
+          recordTrailPoint(point, true);
           showObservedPosition(point, accuracy, observedAt); updateTelemetry(); resolveLocalLabel(point, true); syncPosition(point, true).catch(() => {});
           status.textContent = `GPS fixed (about ${Math.round(accuracy)} m accuracy). Following your live location.`;
           return;
@@ -287,7 +316,9 @@
     activeId = Number(ride.id ?? ride.ride_request_id); if (!activeId) return; pendingId = null; config.activeBookingId = activeId;
     typeSelect.value = ride.fare_type === 'regular' ? 'regular' : 'discounted'; typeSelect.disabled = true;
     km = Number(ride.total_km || 0); startedAt = ride.started_at ? new Date(String(ride.started_at).replace(' ', 'T')).getTime() : Date.now();
-    points = []; lastAcceptedAt = 0; displayedPoint = null; displayedAt = 0; needsFreshGpsBaseline = !ride.fresh_start_fix; lastAcceptedAccuracy = Number(ride.gps_accuracy || 0); trace?.setLatLngs([]); if (marker && map) map.removeLayer(marker); marker = null;
+    points = []; trailSegments = restoreTrail(activeId); lastAcceptedAt = 0; displayedPoint = null; displayedAt = 0; needsFreshGpsBaseline = !ride.fresh_start_fix; lastAcceptedAccuracy = Number(ride.gps_accuracy || 0); trace?.setLatLngs(trailSegments); if (marker && map) map.removeLayer(marker); marker = null;
+    if (startMarker && map) map.removeLayer(startMarker); startMarker = null;
+    if (map && trailSegments.length) startMarker = L.circleMarker(trailSegments[0][0], { radius: 6, color: '#fff', weight: 2, fillColor: '#ed683c', fillOpacity: 1 }).bindTooltip('Trip start').addTo(map);
     if (liveAccuracyCircle && map) map.removeLayer(liveAccuracyCircle); liveAccuracyCircle = null; lastSyncAt = 0; pendingSync = null;
     if (locateMarker && map) map.removeLayer(locateMarker); locateMarker = null;
     if (locateAccuracyCircle && map) map.removeLayer(locateAccuracyCircle); locateAccuracyCircle = null;
@@ -301,8 +332,9 @@
     points = point ? [point] : []; lastPosition = point;
     if (map && point) {
       marker = L.circleMarker(point, { radius: 9, color: '#fff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(map);
-      marker.bindTooltip('Waiting for a fresh phone GPS fix'); trace?.setLatLngs([point]); map.setView(point, 16);
+      marker.bindTooltip('Waiting for a fresh phone GPS fix'); map.setView(point, 16);
     }
+    if (ride.fresh_start_fix && point && !trailSegments.length) recordTrailPoint(point, true);
     updateTelemetry();
     action.hidden = false; action.disabled = false; action.dataset.mode = 'stop'; action.textContent = 'Stop Trip'; action.classList.add('is-trip-active');
     badge.classList.add('is-tracking'); badge.querySelector('span').textContent = 'Tracking';
@@ -316,6 +348,8 @@
   }
   function showAwaiting(ride) {
     pendingId = Number(ride.id ?? ride.ride_request_id) || pendingId; activeId = null; stopping = false; stopSensors(); typeSelect.disabled = true;
+    marker?.setStyle({ fillColor: '#ed683c' });
+    marker?.bindTooltip('Trip end');
     showDriverPosition(null);
     km = Number(ride.total_km ?? ride.distance_km ?? 0);
     distance.textContent = `${km.toFixed(2)} km`;
@@ -428,7 +462,10 @@
     finally { saving = false; }
   }
   function resetReady() {
+    const previousRideId = activeId || pendingId;
+    if (previousRideId) { try { sessionStorage.removeItem(trailKey(previousRideId)); } catch (_) { /* Storage may be unavailable. */ } }
     stopSensors(); activeId = null; pendingId = null; stopping = false; config.activeBookingId = null; km = 0; startedAt = null; points = []; lastPosition = null; lastAcceptedAt = 0; displayedPoint = null; displayedAt = 0;
+    trailSegments = []; if (startMarker && map) map.removeLayer(startMarker); startMarker = null;
     showDriverPosition(null);
     trace?.setLatLngs([]); if (marker && map) map.removeLayer(marker); marker = null;
     summary.hidden = true; document.querySelector('#trip-new').hidden = true; document.querySelector('#active-trip-banner').hidden = true;
@@ -460,7 +497,7 @@
           if (trips) trips.textContent = s.trips; if (dist) dist.textContent = Number(s.distance_km).toFixed(2);
         }
         const tbody = document.querySelector('#fare-history-rows');
-        if (tbody) tbody.innerHTML = (result.history || []).map(r => `<tr><td>${new Date(String(r.created_at).replace(' ', 'T')).toLocaleString('en-PH')}</td><td>${escapeHtml(r.body_number || '-')}</td><td>${r.fare_type === 'regular' ? 'Regular' : '20% Discount'}</td><td>${escapeHtml(r.trip_origin || 'Panabo pickup')} &rarr; ${escapeHtml(r.trip_destination || 'Panabo stop')}</td><td>${Number(r.distance_km).toFixed(2)} km</td><td class="fare-cell">${money(r.fare_amount)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty-row">No completed trips yet.</td></tr>';
+        if (tbody) tbody.innerHTML = (result.history || []).map(r => `<tr><td>${new Date(String(r.created_at).replace(' ', 'T')).toLocaleString('en-PH')}</td><td>${escapeHtml(r.body_number || '-')}</td><td>${r.fare_type === 'regular' ? 'Regular' : '20% Discount'}</td><td>${escapeHtml(r.trip_origin || 'Panabo pickup')} &rarr; ${escapeHtml(r.trip_destination || 'Panabo stop')}</td><td>${Number(r.distance_km).toFixed(2)} km</td><td class="fare-cell">${money(r.fare_amount)}</td><td><button type="button" class="trail-view-button" data-trip-trail="${Number(r.ride_request_id)}">View trail</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty-row">No completed trips yet.</td></tr>';
       }
     } catch (_) { /* Keep the last good portal state during brief disconnects. */ }
   }
@@ -523,7 +560,7 @@
         showObservedPosition(c, accuracy);
         if (accuracy <= 35) {
           points = [c]; lastPosition = c; lastAcceptedAt = Date.now(); lastAcceptedAccuracy = accuracy;
-          needsFreshGpsBaseline = false; trace?.setLatLngs([c]);
+          needsFreshGpsBaseline = false; recordTrailPoint(c, true);
           syncPosition(c, true).catch(() => {});
           if (watchId !== null) navigator.geolocation.clearWatch(watchId);
           watchId = null; startSensors();

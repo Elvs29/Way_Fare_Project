@@ -77,8 +77,20 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Idempotent upgrades for the earlier XAMPP WayFare schema.
 ALTER TABLE users MODIFY email VARCHAR(190) NULL;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER password;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0 AFTER is_active;
+SET @wayfare_sql = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name='is_active'),
+    'DO 1',
+    'ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER password');
+PREPARE wayfare_statement FROM @wayfare_sql;
+EXECUTE wayfare_statement;
+DEALLOCATE PREPARE wayfare_statement;
+SET @wayfare_sql = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name='must_change_password'),
+    'DO 1',
+    'ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0 AFTER is_active');
+PREPARE wayfare_statement FROM @wayfare_sql;
+EXECUTE wayfare_statement;
+DEALLOCATE PREPARE wayfare_statement;
 
 CREATE TABLE IF NOT EXISTS passengers (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -235,6 +247,17 @@ CREATE TABLE IF NOT EXISTS ride_requests (
     CONSTRAINT ride_requests_origin_fk FOREIGN KEY (origin_point_id) REFERENCES route_passing_points(id) ON DELETE RESTRICT,
     CONSTRAINT ride_requests_destination_fk FOREIGN KEY (destination_point_id) REFERENCES route_passing_points(id) ON DELETE RESTRICT,
     CONSTRAINT ride_requests_matrix_fk FOREIGN KEY (fare_matrix_id) REFERENCES fare_matrices(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ride_track_points (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    ride_request_id BIGINT UNSIGNED NOT NULL,
+    segment_number INT UNSIGNED NOT NULL DEFAULT 0,
+    latitude DECIMAL(10,7) NOT NULL,
+    longitude DECIMAL(10,7) NOT NULL,
+    recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX ride_track_points_ride_order_index (ride_request_id, id),
+    CONSTRAINT ride_track_points_ride_fk FOREIGN KEY (ride_request_id) REFERENCES ride_requests(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE OR REPLACE VIEW ride_bookings AS SELECT * FROM ride_requests;

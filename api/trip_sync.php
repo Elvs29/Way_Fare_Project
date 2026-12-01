@@ -63,11 +63,10 @@ try {
     $pickupSync = '';
     $pickupParameters = [];
     if ($rebaseLocation && ($booking['start_lat'] === null || $booking['start_lng'] === null)) {
-        $pickup = wayfareNearestPanaboLocation($db, (float) $latitude, (float) $longitude);
         $pickupSync = ',start_lat=:start_lat,start_lng=:start_lng,start_location_label=:start_label';
         $pickupParameters = [
             'start_lat' => $latitude, 'start_lng' => $longitude,
-            'start_label' => $pickup['label'] ?? 'Panabo pickup - GPS reference',
+            'start_label' => wayfarePanaboTripLabel($db, (float) $latitude, (float) $longitude),
         ];
     }
     $sync = $db->prepare("UPDATE ride_requests SET current_lat=:latitude,current_lng=:longitude,location_updated_at=NOW(){$pickupSync},
@@ -80,6 +79,16 @@ try {
         'discount' => $quote['discount_rate'], 'matrix' => (int) $matrix['id'], 'id' => $rideId,
         'passenger_id' => $passenger['id'], 'driver_id' => $booking['driver_id'],
     ], $pickupParameters));
+    $lastPointQuery = $db->prepare('SELECT segment_number,latitude,longitude FROM ride_track_points WHERE ride_request_id=:ride_id ORDER BY id DESC LIMIT 1');
+    $lastPointQuery->execute(['ride_id' => $rideId]);
+    $lastPoint = $lastPointQuery->fetch();
+    $differentPoint = !$lastPoint || abs((float) $lastPoint['latitude'] - (float) $latitude) > 0.0000001
+        || abs((float) $lastPoint['longitude'] - (float) $longitude) > 0.0000001;
+    if ($differentPoint && ($rebaseLocation || !$lastPoint || $segment >= 0.003)) {
+        $segmentNumber = $lastPoint ? (int) $lastPoint['segment_number'] + ($rebaseLocation ? 1 : 0) : 0;
+        $trackPoint = $db->prepare('INSERT INTO ride_track_points (ride_request_id,segment_number,latitude,longitude) VALUES (:ride_id,:segment_number,:latitude,:longitude)');
+        $trackPoint->execute(['ride_id' => $rideId, 'segment_number' => $segmentNumber, 'latitude' => $latitude, 'longitude' => $longitude]);
+    }
     $db->commit();
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['success' => true, 'ok' => true, 'total_km' => $totalKm, 'total_fare' => (float) $quote['fare_amount']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);

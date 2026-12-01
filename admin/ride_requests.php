@@ -1,3 +1,3 @@
 <?php
-$adminPage = 'ride_requests';
-require __DIR__ . '/dashboard.php';
+header('Location: overview.php');
+exit;

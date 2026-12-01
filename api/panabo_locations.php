@@ -26,7 +26,14 @@ try {
     } else {
         $query = $db->query('SELECT barangay,purok_or_subdivision,street_or_landmark,lat,lng,is_urban FROM panabo_locations ORDER BY barangay,purok_or_subdivision,street_or_landmark');
     }
-    echo json_encode(['success' => true, 'approximate_coordinates' => true, 'locations' => $query->fetchAll()], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $locations = $query->fetchAll();
+    foreach ($locations as &$entry) {
+        if (mb_strtolower(trim((string) $entry['street_or_landmark']), 'UTF-8') === mb_strtolower(trim((string) $entry['purok_or_subdivision']), 'UTF-8')) {
+            $entry['street_or_landmark'] = '';
+        }
+    }
+    unset($entry);
+    echo json_encode(['success' => true, 'approximate_coordinates' => true, 'locations' => $locations], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 } catch (Throwable $exception) {
     error_log('WayFare Panabo location lookup failed: ' . $exception->getMessage());
     wayfareJsonError(500, 'The Panabo location directory is temporarily unavailable.');

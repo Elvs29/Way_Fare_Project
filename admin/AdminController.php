@@ -243,6 +243,47 @@ final class AdminController
         }
     }
 
+    public function addLocationReference(array $input): void
+    {
+        $barangay = trim((string) ($input['barangay'] ?? ''));
+        $purok = trim(preg_replace('/\s+/u', ' ', (string) ($input['purok_or_subdivision'] ?? '')) ?? '');
+        $street = trim(preg_replace('/\s+/u', ' ', (string) ($input['street_or_landmark'] ?? '')) ?? '');
+        $latitude = filter_var($input['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $longitude = filter_var($input['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($purok === '' || mb_strlen($purok) > 140 || mb_strlen($street) > 180
+            || $latitude === false || $longitude === false
+            || $latitude < 7.15 || $latitude > 7.45 || $longitude < 125.50 || $longitude > 125.85) {
+            throw new InvalidArgumentException('Enter a purok and checked coordinates inside the Panabo service area.');
+        }
+        $barangayQuery = $this->db->prepare('SELECT classification FROM barangays WHERE name=:name');
+        $barangayQuery->execute(['name' => $barangay]);
+        $classification = $barangayQuery->fetchColumn();
+        if ($classification === false) throw new InvalidArgumentException('Choose an official Panabo barangay.');
+        $placeholderQuery = $this->db->prepare("SELECT id FROM panabo_locations WHERE barangay=:barangay AND purok_or_subdivision=:purok AND (street_or_landmark=purok_or_subdivision OR street_or_landmark='') LIMIT 1");
+        $placeholderQuery->execute(['barangay' => $barangay, 'purok' => $purok]);
+        $placeholderId = $placeholderQuery->fetchColumn();
+        if ($placeholderId !== false) {
+            $update = $this->db->prepare('UPDATE panabo_locations SET street_or_landmark=:street,lat=:latitude,lng=:longitude,is_urban=:urban WHERE id=:id');
+            $update->execute([
+                'street' => $street,
+                'latitude' => $latitude,
+                'longitude' => $longitude,
+                'urban' => $classification === 'urban' ? 1 : 0,
+                'id' => $placeholderId,
+            ]);
+            return;
+        }
+        $insert = $this->db->prepare('INSERT INTO panabo_locations (barangay,purok_or_subdivision,street_or_landmark,lat,lng,is_urban) VALUES (:barangay,:purok,:street,:latitude,:longitude,:urban)');
+        $insert->execute([
+            'barangay' => $barangay,
+            'purok' => $purok,
+            'street' => $street,
+            'latitude' => $latitude,
+            'longitude' => $longitude,
+            'urban' => $classification === 'urban' ? 1 : 0,
+        ]);
+    }
+
     public function createAccount(array $input): int
     {
         $name = trim((string) ($input['name'] ?? ''));
