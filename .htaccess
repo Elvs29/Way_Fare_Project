@@ -1,0 +1,12 @@
+Options -Indexes
+RewriteEngine On
+RewriteBase /Way_Fare_Project/
+
+# Public authentication entry points. Registration opens the in-page Register tab.
+RewriteRule ^login/?$ index.php [QSA,L]
+RewriteRule ^register/?$ index.php?view=register [QSA,R=302,L]
+
+# Keep clean dashboard URLs while dispatching to the modular PHP views.
+RewriteRule ^passenger/dashboard/?$ passenger/dashboard.php [QSA,L]
+RewriteRule ^driver/dashboard/?$ driver/dashboard.php [QSA,L]
+RewriteRule ^admin/dashboard/?$ admin/dashboard.php [QSA,L]

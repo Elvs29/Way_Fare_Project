@@ -1,0 +1,8 @@
+ALTER TABLE routes MODIFY status ENUM('draft','active','inactive','suspended') NOT NULL DEFAULT 'draft';
+ALTER TABLE route_passing_points MODIFY km_from_origin DECIMAL(7,2) NULL DEFAULT 0;
+UPDATE routes SET route_code='PNB-01',route_name='Gredu - Cagangohan - Panabo Public Market',origin_name='Gredu',destination_name='Panabo Public Market',distance_km=5.00,status='active',is_validated=1,validation_note='Project-provided corridor and total; Cagangohan kilometer marker was not supplied.' WHERE route_code='PNB-DRAFT-01';
+UPDATE routes SET route_code='PNB-02',route_name='New Pandan - Gredu - Panabo Public Market - DNSC',origin_name='New Pandan',destination_name='Davao del Norte State College (DNSC)',distance_km=6.20,status='active',is_validated=1,validation_note='Project-provided corridor with ordered kilometer markers.' WHERE route_code='PNB-DRAFT-02';
+UPDATE routes SET route_code='PNB-03',route_name='San Francisco - Panabo Public Market - San Vicente',origin_name='San Francisco',destination_name='San Vicente',distance_km=5.70,status='active',is_validated=1,validation_note='Project-provided corridor and total; Panabo Public Market kilometer marker was not supplied.' WHERE route_code='PNB-DRAFT-03';
+UPDATE route_passing_points p JOIN routes r ON r.id=p.route_id SET p.km_from_origin=NULL WHERE r.route_code='PNB-01' AND p.point_name='Cagangohan';
+UPDATE route_passing_points p JOIN routes r ON r.id=p.route_id SET p.km_from_origin=NULL WHERE r.route_code='PNB-03' AND p.point_name='Panabo Public Market';
+UPDATE fare_matrices SET discount_rate=13.33,discounted_base_fare=ROUND(base_fare*(1-13.33/100),2) WHERE is_active=1 AND base_fare=15.00 AND base_distance_km=3.00 AND succeeding_rate=2.00;
