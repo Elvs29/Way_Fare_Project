@@ -68,7 +68,9 @@
   let driverMap = null;
   let driverMarker = null;
   let driverWatchId = null;
-  let driverSimulationInterval = null;
+  let driverRefreshInterval = null;
+  let driverLocationDenied = false;
+  let driverLocationActive = false;
   // Approximate Panabo barangay/landmark centers for the visual preview; the fare uses the database route distance.
   const stopCoordinates = new Map([
     ['gredu', [7.308055, 125.674119]],
@@ -108,52 +110,67 @@
     window.setTimeout(() => driverMap?.invalidateSize(), 150);
   }
 
-  function publishDriverLocation(latitude, longitude, simulated = false) {
-    if (!driverMap || !window.L) return;
+  function publishDriverLocation(position) {
+    if (!driverLocationActive) return;
+    const latitude = position.coords.latitude;
+    const longitude = position.coords.longitude;
+    const accuracy = Number(position.coords.accuracy);
+    const label = document.querySelector('#driver-location-status');
+    if (!Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 100 || Date.now() - position.timestamp > 15000) {
+      if (label) label.textContent = 'Waiting for a fresh, usable phone location before sharing.';
+      return;
+    }
     if (latitude < 7.15 || latitude > 7.45 || longitude < 125.50 || longitude > 125.85) {
-      const label = document.querySelector('#driver-location-status');
       if (label) label.textContent = 'Location is outside the Panabo service area; sharing paused.';
       return;
     }
     const point = [latitude, longitude];
-    if (!driverMarker) driverMarker = window.L.circleMarker(point, { radius: 9, color: '#ffffff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(driverMap);
-    else driverMarker.setLatLng(point);
-    driverMarker.bindTooltip(simulated ? 'Demo driver location' : 'Your live location');
-    driverMap.panTo(point, { animate: true, duration: .5 });
-    const label = document.querySelector('#driver-location-status');
-    if (label) label.textContent = simulated ? 'Demo mode - Panabo location during this active ride' : 'Sharing location for this active assigned trip only.';
+    if (driverMap && window.L) {
+      if (!driverMarker) driverMarker = window.L.circleMarker(point, { radius: 9, color: '#ffffff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(driverMap);
+      else driverMarker.setLatLng(point);
+      driverMarker.bindTooltip('Your live location');
+      driverMap.panTo(point, { animate: true, duration: .5 });
+    }
+    if (label) label.textContent = `Sharing location for this active trip (about ${Math.round(accuracy)} m accuracy).`;
     const payload = new URLSearchParams({ action: 'location', latitude: String(latitude), longitude: String(longitude), _token: document.body.dataset.csrf || data.csrf });
-    fetch(document.body.dataset.apiUrl || rideUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'X-CSRF-Token': data.csrf }, body: payload.toString(), credentials: 'same-origin' }).catch(() => {});
-  }
-
-  function startSimulatedDriverLocation() {
-    if (driverSimulationInterval !== null) return;
-    let tick = 0;
-    const update = () => {
-      const angle = tick++ / 12;
-      publishDriverLocation(7.3081 + Math.sin(angle) * 0.0012, 125.6842 + Math.cos(angle) * 0.0015, true);
-    };
-    update();
-    driverSimulationInterval = window.setInterval(update, 5000);
+    fetch(document.body.dataset.apiUrl || rideUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'X-CSRF-Token': data.csrf }, body: payload.toString(), credentials: 'same-origin' })
+      .then((response) => { if (!response.ok && label) label.textContent = 'Location sharing is unavailable. Checking again shortly.'; })
+      .catch(() => { if (label) label.textContent = 'Location sharing is unavailable. Checking again shortly.'; });
   }
 
   function startDriverLocation() {
-    if (passenger || driverWatchId !== null || driverSimulationInterval !== null) return;
+    if (passenger || driverWatchId !== null || driverLocationDenied) return;
     if (navigator.geolocation) {
-      driverWatchId = navigator.geolocation.watchPosition((position) => publishDriverLocation(position.coords.latitude, position.coords.longitude), () => {
-        // Clearly labeled movement simulation for desktop testing.
-        if (driverWatchId !== null) navigator.geolocation.clearWatch(driverWatchId);
-        driverWatchId = null;
-        startSimulatedDriverLocation();
-      }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
-    } else startSimulatedDriverLocation();
+      driverLocationActive = true;
+      const onError = (error) => {
+        const label = document.querySelector('#driver-location-status');
+        if (label) label.textContent = error.code === 1 ? 'Allow location access, then reload to share your real position.' : 'Waiting for a fresh phone GPS fix.';
+        if (error.code === 1) {
+          driverLocationActive = false;
+          driverLocationDenied = true;
+          if (driverWatchId !== null) navigator.geolocation.clearWatch(driverWatchId);
+          driverWatchId = null;
+          if (driverRefreshInterval !== null) window.clearInterval(driverRefreshInterval);
+          driverRefreshInterval = null;
+        }
+      };
+      driverWatchId = navigator.geolocation.watchPosition(publishDriverLocation, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+      driverRefreshInterval = window.setInterval(() => {
+        navigator.geolocation.getCurrentPosition(publishDriverLocation, onError, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+      }, 15000);
+    } else {
+      const label = document.querySelector('#driver-location-status');
+      if (label) label.textContent = 'This browser cannot share phone location.';
+    }
   }
 
   function stopDriverLocation() {
+    driverLocationActive = false;
+    driverLocationDenied = false;
     if (driverWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(driverWatchId);
-    if (driverSimulationInterval !== null) window.clearInterval(driverSimulationInterval);
+    if (driverRefreshInterval !== null) window.clearInterval(driverRefreshInterval);
     driverWatchId = null;
-    driverSimulationInterval = null;
+    driverRefreshInterval = null;
     const label = document.querySelector('#driver-location-status');
     if (label) label.textContent = 'Location sharing is paused outside an active assigned trip.';
   }

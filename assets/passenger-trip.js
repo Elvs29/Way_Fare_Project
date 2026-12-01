@@ -30,9 +30,9 @@
     return 6371 * 2 * Math.atan2(Math.sqrt(v), Math.sqrt(1 - v));
   };
   const valid = ([lat, lng]) => lat >= bounds[0][0] && lat <= bounds[1][0] && lng >= bounds[0][1] && lng <= bounds[1][1];
-  let marker = null, locateMarker = null, locateAccuracyCircle = null, liveAccuracyCircle = null, trace = map ? L.polyline([], { color: '#467235', weight: 5, opacity: .9, lineCap: 'round' }).addTo(map) : null;
+  let marker = null, driverMarker = null, driverExpiryTimer = null, locateMarker = null, locateAccuracyCircle = null, liveAccuracyCircle = null, trace = map ? L.polyline([], { color: '#467235', weight: 5, opacity: .9, lineCap: 'round' }).addTo(map) : null;
   let points = [], km = 0, watchId = null, elapsedId = null, syncQueue = Promise.resolve(), pendingSync = null, syncTimer = null, syncInFlight = false, lastSyncAt = 0;
-  let startedAt = null, activeId = null, pendingId = null, saving = false, stopping = false, lastPosition = null, lastAcceptedAt = 0, lastAcceptedAccuracy = 0, needsFreshGpsBaseline = false, locationLookup = 0, lastLabelLookupAt = 0, lastLabelLookupPoint = null;
+  let startedAt = null, activeId = null, pendingId = null, saving = false, stopping = false, lastPosition = null, lastAcceptedAt = 0, lastAcceptedAccuracy = 0, displayedPoint = null, displayedAt = 0, needsFreshGpsBaseline = false, locationLookup = 0, lastLabelLookupAt = 0, lastLabelLookupPoint = null;
   const elapsed = document.querySelector('#trip-elapsed'), distance = document.querySelector('#trip-distance'), fare = document.querySelector('#trip-live-fare');
   const initial = window.WayFareData?.initialPassengerRequests || [];
   const bootTrip = window.ACTIVE_TRIP || window.WayFareData?.activeTrip || initial.find(r => ['in_transit', 'active', 'awaiting_payment'].includes(r.status));
@@ -157,29 +157,68 @@
       const result = await response.json();
       if (lookup === locationLookup && response.ok && result.success && result.location) {
         const target = document.querySelector('#trip-place-label');
-        if (target) target.textContent = `Current location: ${cleanPlaceLabel(result.location.label)} (approximate Panabo reference)`;
+        if (target) target.textContent = `Near ${cleanPlaceLabel(result.location.label)} (about ${Number(result.location.distance_m || 0)} m from an approximate map reference)`;
       }
     } catch (_) { /* Keep the last known label when the directory is briefly unavailable. */ }
   }
   function updateLiveAccuracy(point, accuracy) {
     if (!map || !Number.isFinite(accuracy) || accuracy <= 0) return;
-    const radius = Math.min(accuracy, 100);
+    const radius = accuracy;
     if (!liveAccuracyCircle) liveAccuracyCircle = L.circle(point, { radius, color: '#467235', weight: 1, opacity: .35, fillColor: '#467235', fillOpacity: .06, interactive: false }).addTo(map);
     else liveAccuracyCircle.setLatLng(point).setRadius(radius);
+  }
+  function showObservedPosition(point, accuracy, observedAt = Date.now()) {
+    if (!map) return;
+    if (!displayedPoint || observedAt <= displayedAt || observedAt - displayedAt > 15000) {
+      displayedPoint = point;
+    } else {
+      const movementMeters = haversine(displayedPoint, point) * 1000;
+      const gain = Math.max(.25, Math.min(1, movementMeters / Math.max(accuracy, 5)));
+      displayedPoint = [
+        displayedPoint[0] + (point[0] - displayedPoint[0]) * gain,
+        displayedPoint[1] + (point[1] - displayedPoint[1]) * gain
+      ];
+    }
+    displayedAt = observedAt;
+    if (!marker) {
+      marker = L.circleMarker(displayedPoint, { radius: 9, color: '#fff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(map);
+      map.setView(displayedPoint, 16);
+    } else {
+      marker.setLatLng(displayedPoint);
+      const center = map.getCenter();
+      const followThresholdKm = Math.max(.008, Math.min(.02, accuracy / 2000));
+      if (haversine([center.lat, center.lng], displayedPoint) >= followThresholdKm) map.panTo(displayedPoint, { animate: true });
+    }
+    marker.bindTooltip(`Smoothed phone position (about ${Math.round(accuracy)} m GPS accuracy)`);
+    updateLiveAccuracy(point, accuracy);
+  }
+  function showDriverPosition(ride) {
+    if (!map) return;
+    if (driverExpiryTimer !== null) clearTimeout(driverExpiryTimer);
+    driverExpiryTimer = null;
+    const latitude = ride?.driver_latitude === null || ride?.driver_latitude === undefined ? NaN : Number(ride.driver_latitude);
+    const longitude = ride?.driver_longitude === null || ride?.driver_longitude === undefined ? NaN : Number(ride.driver_longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !valid([latitude, longitude])) {
+      if (driverMarker) map.removeLayer(driverMarker);
+      driverMarker = null;
+      return;
+    }
+    const point = [latitude, longitude];
+    if (!driverMarker) driverMarker = L.circleMarker(point, { radius: 9, color: '#fff', weight: 3, fillColor: '#283f24', fillOpacity: 1 }).addTo(map);
+    else driverMarker.setLatLng(point);
+    driverMarker.bindTooltip('Assigned driver (recent phone location)');
+    driverExpiryTimer = setTimeout(() => showDriverPosition(null), 45000);
   }
   function addPoint(point, acceptedAt = Date.now()) {
     if (!valid(point)) { status.textContent = 'Location must remain inside Panabo City. Tracking paused.'; return; }
     const previous = points.at(-1);
     if (!previous) {
       points.push(point);
-      if (map) {
-        marker = L.circleMarker(point, { radius: 9, color: '#fff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(map);
-        marker.bindTooltip('Your live position'); trace?.setLatLngs([point]); map.setView(point, 16);
-      }
+      trace?.setLatLngs([point]);
     } else {
       const segment = haversine(previous, point); if (segment < .003) return;
       points.push(point); km += segment;
-      if (map && marker) { marker.setLatLng(point); trace?.addLatLng(point); map.panTo(point, { animate: true }); }
+      trace?.addLatLng(point);
     }
     lastPosition = point; lastAcceptedAt = acceptedAt || Date.now(); updateTelemetry(); resolveLocalLabel(point);
     status.textContent = 'Your live trip location is being recorded.';
@@ -193,28 +232,33 @@
       watchId = navigator.geolocation.watchPosition(p => {
         const point = [p.coords.latitude, p.coords.longitude];
         const accuracy = Number(p.coords.accuracy);
+        const observedAt = Number(p.timestamp);
+        if (!Number.isFinite(observedAt) || observedAt > Date.now() + 5000 || Date.now() - observedAt > 15000) {
+          status.textContent = 'Waiting for a fresh phone location update.';
+          return;
+        }
         if (!valid(point)) { status.textContent = 'Location must remain inside Panabo City. Tracking paused.'; return; }
-        if (!Number.isFinite(accuracy) || accuracy > 35) { status.textContent = 'GPS signal is too imprecise (over 35 m). Waiting for a steadier location fix.'; return; }
+        if (!Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 100) { status.textContent = 'Phone location is too uncertain to display. Waiting for a better fix.'; return; }
+        if (accuracy > 35) {
+          showObservedPosition(point, accuracy, observedAt);
+          status.textContent = `Phone position is approximate (about ${Math.round(accuracy)} m accuracy). Distance waits for a better fix.`;
+          return;
+        }
         if (needsFreshGpsBaseline) {
           needsFreshGpsBaseline = false;
-          points = [point]; lastPosition = point; lastAcceptedAt = Number(p.timestamp) || Date.now(); lastAcceptedAccuracy = accuracy;
-          if (map) {
-            if (!marker) marker = L.circleMarker(point, { radius: 9, color: '#fff', weight: 3, fillColor: '#467235', fillOpacity: 1 }).addTo(map);
-            marker.setLatLng(point).bindTooltip('Your live position');
-            trace?.setLatLngs([point]);
-            map.panTo(point, { animate: true });
-          }
-          updateLiveAccuracy(point, accuracy); updateTelemetry(); resolveLocalLabel(point, true); syncPosition(point, true).catch(() => {});
+          points = [point]; lastPosition = point; lastAcceptedAt = observedAt; lastAcceptedAccuracy = accuracy;
+          trace?.setLatLngs([point]);
+          showObservedPosition(point, accuracy, observedAt); updateTelemetry(); resolveLocalLabel(point, true); syncPosition(point, true).catch(() => {});
           status.textContent = `GPS fixed (about ${Math.round(accuracy)} m accuracy). Following your live location.`;
           return;
         }
         if (points.length) {
           const deltaMeters = haversine(points.at(-1), point) * 1000;
-          const acceptedAt = Number(p.timestamp) || Date.now();
-          const deltaSeconds = (acceptedAt - lastAcceptedAt) / 1000;
-          const movementThreshold = Math.max(8, Math.min(18, ((accuracy + lastAcceptedAccuracy) / 2) * .4));
+          const deltaSeconds = (observedAt - lastAcceptedAt) / 1000;
+          const movementThreshold = Math.max(8, Math.min(25, Math.hypot(accuracy, lastAcceptedAccuracy) * .6));
           if (deltaMeters < movementThreshold) {
-            // Hold the displayed fix steady inside its GPS uncertainty radius.
+            showObservedPosition(point, accuracy, observedAt);
+            status.textContent = `Phone position updated (about ${Math.round(accuracy)} m accuracy). Distance waits for confirmed movement.`;
             return;
           }
           if (deltaSeconds <= 0 || (deltaMeters / deltaSeconds) * 3.6 > 65) {
@@ -222,12 +266,19 @@
             return;
           }
           if ((deltaMeters / deltaSeconds) * 3.6 < 1.5) {
+            showObservedPosition(point, accuracy, observedAt);
             status.textContent = 'GPS is steady. Waiting for confirmed movement before adding distance.';
             return;
           }
-          lastAcceptedAccuracy = accuracy; updateLiveAccuracy(point, accuracy);
-          addPoint(point, acceptedAt);
-        } else { lastAcceptedAccuracy = accuracy; updateLiveAccuracy(point, accuracy); addPoint(point, Number(p.timestamp) || Date.now()); }
+          const reportedSpeed = p.coords.speed;
+          if (reportedSpeed !== null && Number.isFinite(Number(reportedSpeed)) && Number(reportedSpeed) < .5 && deltaMeters < Math.max(accuracy, lastAcceptedAccuracy) * 2) {
+            showObservedPosition(point, accuracy, observedAt);
+            status.textContent = 'Phone position updated. Stationary GPS drift was excluded from distance.';
+            return;
+          }
+          lastAcceptedAccuracy = accuracy; showObservedPosition(point, accuracy, observedAt);
+          addPoint(point, observedAt);
+        } else { lastAcceptedAccuracy = accuracy; showObservedPosition(point, accuracy, observedAt); addPoint(point, observedAt); }
       }, error => showGpsMessage(geolocationMessage(error), true), { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
       status.textContent = 'Waiting for your Panabo location. Allow browser location access to draw your path.';
     } else status.textContent = 'Trip is active, but this browser does not support location tracking.';
@@ -236,7 +287,7 @@
     activeId = Number(ride.id ?? ride.ride_request_id); if (!activeId) return; pendingId = null; config.activeBookingId = activeId;
     typeSelect.value = ride.fare_type === 'regular' ? 'regular' : 'discounted'; typeSelect.disabled = true;
     km = Number(ride.total_km || 0); startedAt = ride.started_at ? new Date(String(ride.started_at).replace(' ', 'T')).getTime() : Date.now();
-    points = []; lastAcceptedAt = 0; needsFreshGpsBaseline = !ride.fresh_start_fix; lastAcceptedAccuracy = Number(ride.gps_accuracy || 0); trace?.setLatLngs([]); if (marker && map) map.removeLayer(marker); marker = null;
+    points = []; lastAcceptedAt = 0; displayedPoint = null; displayedAt = 0; needsFreshGpsBaseline = !ride.fresh_start_fix; lastAcceptedAccuracy = Number(ride.gps_accuracy || 0); trace?.setLatLngs([]); if (marker && map) map.removeLayer(marker); marker = null;
     if (liveAccuracyCircle && map) map.removeLayer(liveAccuracyCircle); liveAccuracyCircle = null; lastSyncAt = 0; pendingSync = null;
     if (locateMarker && map) map.removeLayer(locateMarker); locateMarker = null;
     if (locateAccuracyCircle && map) map.removeLayer(locateAccuracyCircle); locateAccuracyCircle = null;
@@ -265,6 +316,7 @@
   }
   function showAwaiting(ride) {
     pendingId = Number(ride.id ?? ride.ride_request_id) || pendingId; activeId = null; stopping = false; stopSensors(); typeSelect.disabled = true;
+    showDriverPosition(null);
     km = Number(ride.total_km ?? ride.distance_km ?? 0);
     distance.textContent = `${km.toFixed(2)} km`;
     fare.textContent = money(ride.total_fare ?? ride.fare_amount ?? 0);
@@ -376,7 +428,8 @@
     finally { saving = false; }
   }
   function resetReady() {
-    stopSensors(); activeId = null; pendingId = null; stopping = false; config.activeBookingId = null; km = 0; startedAt = null; points = []; lastPosition = null; lastAcceptedAt = 0;
+    stopSensors(); activeId = null; pendingId = null; stopping = false; config.activeBookingId = null; km = 0; startedAt = null; points = []; lastPosition = null; lastAcceptedAt = 0; displayedPoint = null; displayedAt = 0;
+    showDriverPosition(null);
     trace?.setLatLngs([]); if (marker && map) map.removeLayer(marker); marker = null;
     summary.hidden = true; document.querySelector('#trip-new').hidden = true; document.querySelector('#active-trip-banner').hidden = true;
     document.querySelector('#trip-card-title').textContent = 'Ready when you are';
@@ -397,6 +450,7 @@
       if (activeRide && Number(activeRide.id) !== activeId) setActive(activeRide, true);
       else if (pending && Number(pending.id) !== pendingId) showAwaiting(pending);
       else if (justCompleted) showCompleted(justCompleted);
+      showDriverPosition(activeRide || null);
       if (!activeId && !pendingId) {
         for (const p of ['day', 'week', 'month']) {
           const s = result.summary?.[p]; if (!s) continue;
@@ -466,11 +520,14 @@
       if (activeId) {
         // A manual fresh fix can recover an active trip after the user grants
         // location permission in iOS/Android settings without restarting it.
-        points = [c]; lastPosition = c; lastAcceptedAt = Date.now(); lastAcceptedAccuracy = accuracy;
-        needsFreshGpsBaseline = false; marker?.setLatLng(c); trace?.setLatLngs([c]);
-        updateLiveAccuracy(c, accuracy); syncPosition(c, true).catch(() => {});
-        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-        watchId = null; startSensors();
+        showObservedPosition(c, accuracy);
+        if (accuracy <= 35) {
+          points = [c]; lastPosition = c; lastAcceptedAt = Date.now(); lastAcceptedAccuracy = accuracy;
+          needsFreshGpsBaseline = false; trace?.setLatLngs([c]);
+          syncPosition(c, true).catch(() => {});
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+          watchId = null; startSensors();
+        }
       }
       const place = await nearestPlaceLabel(c);
       const placeText = place?.label ? ` Near ${escapeHtml(cleanPlaceLabel(place.label))}; nearest map reference is about ${Number(place.distance_m || 0)} m away.` : '';
@@ -491,5 +548,6 @@
   });
   map?.invalidateSize();
   if (active) setActive(active, true); else if (awaiting) showAwaiting(awaiting);
+  showDriverPosition(initial.find(r => ['in_transit', 'active'].includes(r.status)) || null);
   refreshBookings(); window.setInterval(refreshBookings, 2500); window.setInterval(refreshFareMatrix, 12000);
 })();

@@ -15,8 +15,8 @@ function rideRequestRows(PDO $db, array $user): array
             r.route_name,op.point_name AS origin_name,dp.point_name AS destination_name,
             pu.name AS passenger_name,du.name AS driver_name,d.body_number,d.toda_affiliation,
             rr.trip_reference,rr.fare_type,rr.body_number AS trip_body_number,rr.current_lat AS trip_current_lat,rr.current_lng AS trip_current_lng,
-            CASE WHEN rr.status IN ('in_progress','in_transit','active') AND d.location_updated_at >= NOW() - INTERVAL 2 MINUTE THEN d.last_latitude ELSE NULL END AS driver_latitude,
-            CASE WHEN rr.status IN ('in_progress','in_transit','active') AND d.location_updated_at >= NOW() - INTERVAL 2 MINUTE THEN d.last_longitude ELSE NULL END AS driver_longitude
+            CASE WHEN rr.status IN ('in_progress','in_transit','active') AND d.location_updated_at >= NOW() - INTERVAL 45 SECOND THEN d.last_latitude ELSE NULL END AS driver_latitude,
+            CASE WHEN rr.status IN ('in_progress','in_transit','active') AND d.location_updated_at >= NOW() - INTERVAL 45 SECOND THEN d.last_longitude ELSE NULL END AS driver_longitude
         FROM ride_requests rr LEFT JOIN routes r ON r.id=rr.route_id
         JOIN fare_matrices fm ON fm.id=rr.fare_matrix_id
         LEFT JOIN route_passing_points op ON op.id=rr.origin_point_id
